@@ -1,15 +1,14 @@
 name: windowsfixin
 
 on: [push, workflow_dispatch]
+
 jobs:
   build:
+    runs-on: windows-latest
     env:
-      os: windows-latest
-      compiler: intel
-      compiler-version: '2026.1'
-      release-flags: --features openmp --flag '--static -g -fbacktrace -O3'
-
-    runs-on: $os
+      COMPILER: intel
+      COMPILER_VERSION: '2026.1'
+      RELEASE_FLAGS: --profile release
 
     steps:
     - name: Checkout code
@@ -17,29 +16,18 @@ jobs:
 
     - name: Setup Fortran compiler
       uses: fortran-lang/setup-fortran@0d5f20c1e84319e4c7da0a09888010d43f6c3f6b # v1.11.0 + fortran-lang/setup-fortran#303
-      id: setup-fortran
-      continue-on-error: true
       with:
-        compiler: $compiler
-        version: $compiler-version
+        compiler: ${{ env.COMPILER }}
+        version: ${{ env.COMPILER_VERSION }}
 
-    # On Windows, setup-fortran installs MinGW from the Chocolatey feed, which fails
-    # intermittently (HTTP 503/504): retry once. setup-fortran moves C:\mingw64 away
-    # before calling choco, so put it back first, or the retry fails on that move.
-    - name: Restore C:\mingw64 before retrying
-      if: steps.setup-fortran.outcome == 'failure'
+    - name: Inspect toolchain
       shell: bash
       run: |
-        if [ -d "$RUNNER_TEMP/mingw64" ] && [ ! -d /c/mingw64 ]; then
-          mv "$RUNNER_TEMP/mingw64" /c/
-        fi
-
-    - name: Setup Fortran compiler (retry)
-      if: steps.setup-fortran.outcome == 'failure'
-      uses: fortran-lang/setup-fortran@0d5f20c1e84319e4c7da0a09888010d43f6c3f6b # v1.11.0 + fortran-lang/setup-fortran#303
-      with:
-        compiler: $compiler
-        version: $compiler-version
+        env | grep -iE '^(FC|CC|CXX|FPM_|ONEAPI|SETVARS|LIB|INCLUDE)=' | sort || true
+        for tool in ifx icx icpx cl lib ar link; do
+          echo "--- $tool: $(which $tool 2>&1 || true)"
+        done
+        ifx --version
 
     # Phase 1: Bootstrap fpm with existing version
     - name: Install fpm
@@ -50,88 +38,77 @@ jobs:
     - name: Remove fpm from path
       shell: bash
       run: |
-        mv $(which fpm) fpm-bootstrap.exe
-        echo "BOOTSTRAP=$PWD/fpm-bootstrap" >> $GITHUB_ENV
+        mv "$(which fpm)" fpm-bootstrap.exe
+        echo "BOOTSTRAP=$PWD/fpm-bootstrap" >> "$GITHUB_ENV"
 
     - name: Build Fortran fpm (bootstrap)
       shell: bash
       run: |
-        ${{ env.BOOTSTRAP }} build
+        "${{ env.BOOTSTRAP }}" build --verbose
 
     - name: Run Fortran fpm (bootstrap)
       shell: bash
       run: |
-        ${{ env.BOOTSTRAP }} run
-        ${{ env.BOOTSTRAP }} run -- --version
-        ${{ env.BOOTSTRAP }} run -- --help
+        "${{ env.BOOTSTRAP }}" run
+        "${{ env.BOOTSTRAP }}" run -- --version
+        "${{ env.BOOTSTRAP }}" run -- --help
 
     - name: Test Fortran fpm (bootstrap)
       shell: bash
-      run: ${{ env.BOOTSTRAP }} test --flag " -Wno-external-argument-mismatch"
+      run: |
+        "${{ env.BOOTSTRAP }}" test
 
     - name: Install Fortran fpm (bootstrap)
       shell: bash
       run: |
-        ${{ env.BOOTSTRAP }} install
+        "${{ env.BOOTSTRAP }}" install
 
     # Phase 2: Bootstrap fpm with itself
     - name: Replace bootstrapping version
       shell: bash
       run: |
-        ${{ env.BOOTSTRAP }} run --runner cp -- fpm-debug.exe
-        rm -v ${{ env.BOOTSTRAP }}
-        echo "FPM=$PWD/fpm-debug" >> $GITHUB_ENV
+        "${{ env.BOOTSTRAP }}" run --runner cp -- fpm-debug.exe
+        rm -v "${{ env.BOOTSTRAP }}.exe"
+        echo "FPM=$PWD/fpm-debug" >> "$GITHUB_ENV"
 
     - name: Get version (normal)
       shell: bash
       run: |
         VERSION=$(git rev-parse --short HEAD)
-        echo "VERSION=$VERSION" >> $GITHUB_ENV
+        echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
     - name: Build Fortran fpm
       shell: bash
       run: |
-        ${{ env.FPM }} build $release-flags
+        "${{ env.FPM }}" build ${{ env.RELEASE_FLAGS }} --verbose
 
     - name: Run Fortran fpm
       shell: bash
       run: |
-        ${{ env.FPM }} run $release-flags
-        ${{ env.FPM }} run $release-flags -- --version
-        ${{ env.FPM }} run $release-flags -- --help
+        "${{ env.FPM }}" run ${{ env.RELEASE_FLAGS }}
+        "${{ env.FPM }}" run ${{ env.RELEASE_FLAGS }} -- --version
+        "${{ env.FPM }}" run ${{ env.RELEASE_FLAGS }} -- --help
 
     - name: Test Fortran fpm
       shell: bash
       run: |
-        ${{ env.FPM }} test $release-flags
+        "${{ env.FPM }}" test ${{ env.RELEASE_FLAGS }}
 
     - name: Install Fortran fpm
       shell: bash
       run: |
-        ${{ env.FPM }} install $release-flags
+        "${{ env.FPM }}" install ${{ env.RELEASE_FLAGS }}
 
     - name: Package release version
       shell: bash
-      run: |
-        ${{ env.FPM }} run $release-flags --runner cp -- ${{ env.EXE }}
-        rm -v ${{ env.FPM }}
-        echo "FPM_RELEASE=${{ env.EXE }}" >> $GITHUB_ENV
       env:
-        EXE: fpm-${{ env.VERSION }}-windows-x86_64-${{ env.compiler }}-${{ env.compiler-version }}.exe
+        EXE: fpm-${{ env.VERSION }}-windows-x86_64-${{ env.COMPILER }}-${{ env.COMPILER_VERSION }}.exe
+      run: |
+        "${{ env.FPM }}" run ${{ env.RELEASE_FLAGS }} --runner cp -- "${{ env.EXE }}"
+        rm -v "${{ env.FPM }}.exe"
+        echo "FPM_RELEASE=${{ env.EXE }}" >> "$GITHUB_ENV"
 
     - name: Run release version
       shell: bash
       run: |
         ci/run_tests.sh "$PWD/${{ env.FPM_RELEASE }}"
-
-    # Exercise the parallel backend of the just-built release fpm. Skips on
-    # matrix entries that did not opt into the openmp metapackage feature.
-    - name: Verify parallel build with release fpm
-      if: contains(matrix.release-flags, 'openmp')
-      shell: bash
-      env:
-        OMP_NUM_THREADS: 4
-      run: |
-        "$PWD/${{ env.FPM_RELEASE }}" --version
-        rm -rf build
-        time "$PWD/${{ env.FPM_RELEASE }}" build $release-flags
