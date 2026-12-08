@@ -8,17 +8,60 @@ jobs:
     env:
       COMPILER: intel
       COMPILER_VERSION: '2026.1'
+      ONEAPI_ROOT: C:\Program Files (x86)\Intel\oneAPI
       RELEASE_FLAGS: --profile release
 
     steps:
     - name: Checkout code
       uses: actions/checkout@v7
 
+    # setup-fortran's built-in Windows Intel cache rotates daily with no restore-keys,
+    # causing an ~8-minute reinstall every new UTC day. Cache under a stable key instead,
+    # with a prefix restore-key that also picks up any existing setup-fortran daily cache.
+    - name: Restore Intel oneAPI cache
+      id: oneapi-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ env.ONEAPI_ROOT }}
+        key: Windows-${{ env.COMPILER }}-${{ env.COMPILER_VERSION }}-stable
+        restore-keys: |
+          Windows-${{ env.COMPILER }}-${{ env.COMPILER_VERSION }}-
+
     - name: Setup Fortran compiler
+      if: steps.oneapi-cache.outputs.cache-matched-key == ''
       uses: fortran-lang/setup-fortran@0d5f20c1e84319e4c7da0a09888010d43f6c3f6b # v1.11.0 + fortran-lang/setup-fortran#303
       with:
         compiler: ${{ env.COMPILER }}
         version: ${{ env.COMPILER_VERSION }}
+
+    - name: Save Intel oneAPI cache
+      if: steps.oneapi-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ env.ONEAPI_ROOT }}
+        key: Windows-${{ env.COMPILER }}-${{ env.COMPILER_VERSION }}-stable
+
+    - name: Activate cached oneAPI
+      if: steps.oneapi-cache.outputs.cache-matched-key != ''
+      shell: cmd
+      run: |
+        call "%ONEAPI_ROOT%\setvars.bat"
+        set | findstr /c:"oneAPI" >> "%GITHUB_ENV%"
+
+    - name: Configure cached oneAPI env and hide GNU link
+      if: steps.oneapi-cache.outputs.cache-matched-key != ''
+      shell: bash
+      run: |
+        {
+          echo "FC=ifx"
+          echo "CC=cl"
+          echo "CXX=cl"
+          echo "FPM_FC=ifx"
+          echo "FPM_CC=cl"
+          echo "FPM_CXX=cl"
+          echo "SETVARS_COMPLETED=1"
+        } >> "$GITHUB_ENV"
+        mv /usr/bin/link "$RUNNER_TEMP/link"
 
     - name: Inspect toolchain
       shell: bash
