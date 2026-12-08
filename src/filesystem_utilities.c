@@ -1,5 +1,7 @@
 #include <sys/stat.h>
+#if !defined(_WIN32) && !defined(__MINGW64__)
 #include <dirent.h>
+#endif
 #include <stdint.h>
 
 #ifndef _WIN32
@@ -35,9 +37,14 @@ struct dirent * readdir$INODE64( DIR * dir );
 
 int c_is_dir(const char *path)
 {
+#ifdef _WIN32
+    DWORD FileAttributes = GetFileAttributesA(path)
+    return FileAttributes & FILE_ATTRIBUTE_DIRECTORY
+#else
     struct stat m;
     int r = stat(path, &m);
     return r == 0 && S_ISDIR(m.st_mode);
+#endif
 }
 
 int c_mkdir_p(const char *path)

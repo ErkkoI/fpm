@@ -9,6 +9,9 @@
 // ptycheck/iscygpty allows us to check if connected to MinTTY in MSYS2 on Windows
 #include "iscygpty.h"
 #endif
+#if defined(_WIN32) && ! defined(__MINGW64__)
+#include <io.h>
+#endif
 
 // Check if `stdout` is connected to a terminal
 // Returns 1 if is a terminal, and 0 otherwise
@@ -18,7 +21,13 @@ int c_isatty(void)
     if (isatty(fileno(stdout))){
         return 1;
     } else {
-
+        #if defined(_WIN32) && !defined(__MINGW64__)
+        if _isatty(_fileno(stdout)){
+            return 1;
+        } else {
+            return 0;
+        }
+        #endif
         #ifdef __MINGW64__
         if (is_cygpty(fileno(stdout))){
             return 1;
@@ -26,7 +35,6 @@ int c_isatty(void)
             return 0;
         }
         #endif
-
         return 0;
     }
     
