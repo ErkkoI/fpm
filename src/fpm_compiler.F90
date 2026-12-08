@@ -943,7 +943,7 @@ subroutine get_default_cxx_compiler(f_compiler, cxx_compiler)
         cxx_compiler = 'icpc'
 
     case(id_intel_llvm_nix,id_intel_llvm_windows)
-        cxx_compiler = 'icpx'
+        cxx_compiler = 'icx'
 
     case(id_flang_classic, id_flang, id_f18)
         cxx_compiler='clang++'
@@ -1590,7 +1590,6 @@ subroutine tool_command(prog, args, output, command, argv, tokenized, input)
     command = prog
     tokenized = .true.
     call split_append(argv, prog, .false., tokenized)
-
     if (present(input)) then
         command = command // " -c " // input
         if (tokenized) then

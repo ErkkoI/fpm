@@ -2,15 +2,16 @@
 // to a terminal or not. This wrapper is required for better portability, specifically
 // for supporting the MS Windows command prompt and the MinTTY terminal used by MSYS2.
 
-#include <unistd.h>	//for isatty()
 #include <stdio.h>	//for fileno()
 
 #ifdef __MINGW64__
 // ptycheck/iscygpty allows us to check if connected to MinTTY in MSYS2 on Windows
 #include "iscygpty.h"
 #endif
-#if defined(_WIN32) && ! defined(__MINGW64__)
+#if defined(_WIN32) && !defined(__MINGW64__)
 #include <io.h>
+#else
+#include <unistd.h>	//for isatty()
 #endif
 
 // Check if `stdout` is connected to a terminal

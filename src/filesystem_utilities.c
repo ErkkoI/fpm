@@ -37,7 +37,7 @@ struct dirent * readdir$INODE64( DIR * dir );
 
 int c_is_dir(const char *path)
 {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(__MINGW64__)
     DWORD FileAttributes = GetFileAttributesA(path)
     return FileAttributes & FILE_ATTRIBUTE_DIRECTORY
 #else
@@ -98,12 +98,22 @@ const char *get_d_name(struct dirent *d)
 
 DIR *c_opendir(const char *dirname)
 {
+#if defined(_WIN32) && !defined(__MINGW64__)
+    WIN32_FIND_DATAA findData;
+    return FindFirstFileA(dirname, &findData);
+#else
     return opendir(dirname);
+#endif
 }
 
 struct dirent *c_readdir(DIR *dirp)
 {
+#if defined(_WIN32) && !defined(__MINGW64__)
+    WIN32_FIND_DATAA findData;
+    return FindNextFileA(dirp, &findData);
+#else
     return readdir(dirp);
+#endif
 }
 
 #ifdef _WIN32
