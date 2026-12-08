@@ -39,9 +39,7 @@ int c_is_dir(const char *path)
 {
 #ifdef _WIN32
     DWORD attributes = GetFileAttributesA(path);
-    bool not_invalid = attributes != INVALID_FILE_ATTRIBUTES;
-    bool is_directory = (attributes & FILE_ATTRIBUTES_DIRECTORY) != 0;
-    return not_invalid && is_directory;
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTES_DIRECTORY) != 0;
 #else
     struct stat m;
     int r = stat(path, &m);
