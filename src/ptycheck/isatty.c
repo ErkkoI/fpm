@@ -18,25 +18,24 @@
 // Returns 1 if is a terminal, and 0 otherwise
 int c_isatty(void)
 {
-
-    if (isatty(fileno(stdout))){
-        return 1;
+#if defined(_WIN32) && !defined(__MINGW64__)
+  if (_isatty(_fileno(stdout))){
+    return 1;
+  } else {
+    return 0;
+  }
+#else
+  if (isatty(fileno(stdout))){
+    return 1;
+  } else {
+    #ifdef __MINGW64__
+    if (is_cygpty(fileno(stdout))){
+      return 1;
     } else {
-        #if defined(_WIN32) && !defined(__MINGW64__)
-        if _isatty(_fileno(stdout)){
-            return 1;
-        } else {
-            return 0;
-        }
-        #endif
-        #ifdef __MINGW64__
-        if (is_cygpty(fileno(stdout))){
-            return 1;
-        } else {
-            return 0;
-        }
-        #endif
-        return 0;
+      return 0;
     }
-    
+    #endif
+    return 0;
+  }
+#endif    
 }
