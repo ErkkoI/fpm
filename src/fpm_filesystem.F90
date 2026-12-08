@@ -34,7 +34,7 @@ module fpm_filesystem
             type(c_ptr) :: r
         end function c_readdir
 
-        function c_closedir(dir) result(r) bind(c, name="closedir")
+        function c_closedir(dir) result(r) bind(c, name="c_closedir")
             import c_ptr, c_int
             type(c_ptr), intent(in), value :: dir
             integer(kind=c_int) :: r

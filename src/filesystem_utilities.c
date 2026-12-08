@@ -37,9 +37,11 @@ struct dirent * readdir$INODE64( DIR * dir );
 
 int c_is_dir(const char *path)
 {
-#if defined(_WIN32) && !defined(__MINGW64__)
-    DWORD FileAttributes = GetFileAttributesA(path)
-    return FileAttributes & FILE_ATTRIBUTE_DIRECTORY
+#ifdef _WIN32
+    DWORD attributes = GetFileAttributesA(path);
+    bool not_invalid = attributes != INVALID_FILE_ATTRIBUTES;
+    bool is_directory = (attributes & FILE_ATTRIBUTES_DIRECTORY) != 0;
+    return not_invalid && is_directory;
 #else
     struct stat m;
     int r = stat(path, &m);
@@ -91,28 +93,92 @@ int c_mkdir_p(const char *path)
 #endif
 }
 
-const char *get_d_name(struct dirent *d)
+const char *get_d_name(void *d)
 {
-    return (const char *) d->d_name;
+#ifdef _WIN32
+    return ((WIN32_FIND_DATAA *)d)->cFileName;
+#else
+    return (const char *) ((struct dirent *)d)->d_name;
+#endif
 }
 
-DIR *c_opendir(const char *dirname)
+#ifdef _WIN32
+typedef struct {
+    HANDLE handle;
+    WIN32_FIND_DATAA data;
+    int first;
+} win_dir_t;
+#endif
+
+void *c_opendir(const char *dirname)
 {
-#if defined(_WIN32) && !defined(__MINGW64__)
-    WIN32_FIND_DATAA findData;
-    return FindFirstFileA(dirname, &findData);
+#ifdef _WIN32
+    size_t len;
+    char *pattern;
+    win_dir_t *d;
+
+    if (dirname == NULL || dirname[0] == '\0') return NULL;
+    len = strlen(dirname);
+    pattern = (char *)malloc(len + 3);
+    if (pattern == NULL) return NULL;
+    memcpy(pattern, dirname, len);
+    // FindFirstFileA needs * to return directory contents
+    if (dirname[len - 1] == '\\' || dirname[len - 1] == '/') {
+        pattern[len] = '*';
+        pattern[len + 1] = '\0';
+    } else {
+        pattern[len] = '\\';
+        pattern[len + 1] = '*';
+        pattern[len + 2] = '\0';
+    }
+    d = (win_dir_t *)malloc(sizeof(win_dir_t));
+    if (d == NULL) { free(pattern); return NULL; }
+    d->handle = FindFirstFileA(pattern, &d->data);
+    free(pattern);
+    if (d->handle == INVALID_HANDLE_VALUE) {
+        if (GetLastError() == ERROR_FILE_NOT_FOUND) {
+            d->first = 0; /* empty directory (e.g. drive root) */
+            return d;
+        }
+        free(d);
+        return NULL;
+    }
+    d->first = 1;
+    return d;
 #else
     return opendir(dirname);
 #endif
 }
 
-struct dirent *c_readdir(DIR *dirp)
+void *c_readdir(void *dirp)
 {
-#if defined(_WIN32) && !defined(__MINGW64__)
-    WIN32_FIND_DATAA findData;
-    return FindNextFileA(dirp, &findData);
+#ifdef _WIN32
+    win_dir_t* d = (win_dir_t *)dirp;
+    if (d == NULL || d->handle == INVALID_HANDLE_VALUE) return NULL;
+    // Data for the first entry is already in the struct
+    if (d->first){
+        d->first = 0;
+        return &d->data;
+    }
+    return FindNextFileA(d->handle, &d->data) ? &d->data : NULL;
 #else
-    return readdir(dirp);
+    return readdir((DIR *)dirp);
+#endif
+}
+
+int c_closedir(void *dirp)
+{
+#ifdef _WIN32
+    win_dir_t *d = (win_dir_t *)dirp;
+    int r = 0;
+    if (d == NULL) return -1;
+    if (d->handle != INVALID_HANDLE_VALUE) {
+        r = FindClose(d->handle) ? 0 : -1;
+    }
+    free(d);
+    return r;
+#else
+    return closedir((DIR *)dirp);
 #endif
 }
 
