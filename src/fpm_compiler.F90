@@ -1654,6 +1654,29 @@ contains
     end function use_msvc_args
 end subroutine tool_command
 
+!> Return strict option flag so MSVC cl.exe rejects unknown options during flag probes
+function msvc_strict_flag(prog) result(flag)
+    character(len=*), intent(in) :: prog
+    character(len=:), allocatable :: flag, exe_path, name
+    type(string_t), allocatable :: parts(:)
+    logical :: ok
+
+    ok = .true.
+    call split_append(parts, prog, .false., ok)
+    exe_path = prog
+    if (ok .and. allocated(parts)) then
+        if (size(parts) > 0) exe_path = parts(1)%s
+    end if
+    !$omp critical (fpm_string_result)
+    name = lower(basename(exe_path, suffix=.false.))
+    !$omp end critical (fpm_string_result)
+    if (name == "cl") then
+        flag = " /options:strict"
+    else
+        flag = ""
+    end if
+end function msvc_strict_flag
+
 !> Run a tool by argv spawn, which is safe from several OpenMP threads. When its
 !> arguments could not be split, run the shell command instead, one at a time.
 subroutine run_tool(command, argv, tokenized, echo, verbose, log_file, stat)
@@ -2290,8 +2313,8 @@ logical function check_c_source_runs(self, input, compile_flags, link_flags) res
     close(unit)
 
     !> Get flags
-    flags    = ""
-    ldflags  = ""
+    flags    = msvc_strict_flag(self%cc)
+    ldflags  = msvc_strict_flag(self%cc)
     if (present(compile_flags)) flags = flags//" "//compile_flags
     if (present(link_flags)) ldflags = ldflags//" "//link_flags
 
@@ -2351,8 +2374,8 @@ logical function check_cxx_source_runs(self, input, compile_flags, link_flags) r
     close(unit)
 
     !> Get flags
-    flags    = ""
-    ldflags  = ""
+    flags    = msvc_strict_flag(self%cxx)
+    ldflags  = msvc_strict_flag(self%cxx)
     if (present(compile_flags)) flags = flags//" "//compile_flags
     if (present(link_flags)) ldflags = ldflags//" "//link_flags
 
