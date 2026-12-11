@@ -61,7 +61,7 @@ jobs:
           echo "FPM_CXX=cl"
           echo "SETVARS_COMPLETED=1"
         } >> "$GITHUB_ENV"
-        mv /usr/bin/link "$RUNNER_TEMP/link"
+        mv /usr/bin/link "$RUNNER_TEMP/HIDDEN-gnu-link.exe"
 
     - name: Inspect toolchain
       shell: bash
@@ -83,6 +83,7 @@ jobs:
       shell: bash
       run: |
         mv "$(which fpm)" fpm-bootstrap.exe
+        rm -f "$RUNNER_TEMP/link" "$RUNNER_TEMP/link.exe"
         echo "BOOTSTRAP=$PWD/fpm-bootstrap" >> "$GITHUB_ENV"
 
     # Work around fpm v0.14.0 passing Unix `-o` to MSVC cl.exe during Phase 1 bootstrap.
