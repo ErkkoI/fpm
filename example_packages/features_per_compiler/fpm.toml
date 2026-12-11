@@ -25,36 +25,60 @@ production = ["release", "fast"]
 testing = ["debug", "strict"]
 
 [features]
-# Debug feature with base flags for all compilers, then per-compiler extensions
-debug.flags = "-g"  # Base debug flag for ALL compilers (applied first)
+# Debug feature with OS/compiler-specific flags
+debug.linux.flags = "-g"
+debug.macos.flags = "-g"
+debug.windows.gfortran.flags = "-g"
+debug.windows.flang.flags = "-g"
 debug.gfortran.flags = "-Wall -Wextra -fcheck=bounds,do,mem,pointer -fbacktrace"
-debug.ifort.flags = "-warn all -check bounds -traceback"  # Unix/Linux/macOS Intel
-debug.ifx.flags = "-warn all -check bounds -traceback"    # Intel oneAPI
+debug.linux.ifort.flags = "-warn all -check bounds -traceback"
+debug.macos.ifort.flags = "-warn all -check bounds -traceback"
+debug.windows.ifort.flags = "/Z7 /warn:all /check:bounds /traceback"
+debug.linux.ifx.flags = "-warn all -check bounds -traceback"
+debug.macos.ifx.flags = "-warn all -check bounds -traceback"
+debug.windows.ifx.flags = "/Z7 /warn:all /check:bounds /traceback"
 debug.preprocess.cpp.macros = "DEBUG"
 
 # Release feature with base optimization, then per-compiler extensions
 release.flags = "-O3"  # Base optimization for ALL compilers (applied first)
 release.gfortran.flags = "-mtune=generic -funroll-loops"
-release.ifort.flags = "-unroll"     # Unix/Linux/macOS Intel
-release.ifx.flags = "-unroll"       # Intel oneAPI
+release.linux.ifort.flags = "-unroll"
+release.macos.ifort.flags = "-unroll"
+release.windows.ifort.flags = "/Qunroll"
+release.linux.ifx.flags = "-unroll"
+release.macos.ifx.flags = "-unroll"
+release.windows.ifx.flags = "/Qunroll"
 release.flang.flags = "-funroll-loops"  # LLVM Flang
 release.flang-classic.flags = "-funroll-loops"  # Classic flang, as in AOCC
 
-# Verbose feature for enhanced diagnostics (applies to all compilers)
-verbose.flags = "-v"
+# Verbose feature for enhanced diagnostics
+verbose.linux.flags = "-v"
+verbose.macos.flags = "-v"
+verbose.windows.gfortran.flags = "-v"
+verbose.windows.flang.flags = "-v"
+verbose.windows.ifort.flags = "/watch"
+verbose.windows.ifx.flags = "/watch"
 
 # Fast feature with base optimization, then per-compiler extensions
 fast.flags = "-O3"  # Base fast optimization for ALL compilers (applied first)
 fast.gfortran.flags = "-Ofast -ffast-math"
-fast.ifort.flags = "-fp-model fast"
-fast.ifx.flags = "-fp-model fast"
+fast.linux.ifort.flags = "-fp-model fast"
+fast.macos.ifort.flags = "-fp-model fast"
+fast.windows.ifort.flags = "/fp:fast"
+fast.linux.ifx.flags = "-fp-model fast"
+fast.macos.ifx.flags = "-fp-model fast"
+fast.windows.ifx.flags = "/fp:fast"
 fast.flang.flags = "-ffast-math"
 fast.flang-classic.flags = "-ffast-math"
 
-# Strict feature with base standard compliance, then per-compiler extensions
-strict.flags = "-std=f2018"  # Base standard compliance for ALL compilers (applied first)
-strict.gfortran.flags = "-Wpedantic -Werror"
-strict.ifort.flags = "-stand f18 -warn errors"
-strict.ifx.flags = "-stand f18 -warn errors"
-strict.flang.flags = "-pedantic -Werror"
+# Strict feature with standard compliance flags
+strict.gfortran.flags = "-std=f2018 -Wpedantic -Werror"
+strict.linux.ifort.flags = "-stand f18 -warn errors"
+strict.macos.ifort.flags = "-stand f18 -warn errors"
+strict.windows.ifort.flags = "/stand:f18 /warn:errors"
+strict.linux.ifx.flags = "-stand f18 -warn errors"
+strict.macos.ifx.flags = "-stand f18 -warn errors"
+strict.windows.ifx.flags = "/stand:f18 /warn:errors"
+strict.flang.flags = "-std=f2018 -pedantic -Werror"
+strict.flang-classic.flags = "-std=f2018"
 

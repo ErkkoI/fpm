@@ -25,11 +25,13 @@ program main
   print '(a)', ''
 
   ! Check for feature flags
-  debug_active   = index(options_str, ' -g ') > 0 
-  release_active = index(options_str, '-O3') > 0
-  verbose_active = index(options_str, ' -v') > 0 .or. index(options_str, ' -v ') > 0
+  debug_active   = index(options_str, ' -g ') > 0 .or. index(options_str, '/Z7') > 0 .or. index(options_str, '-Z7') > 0
+  release_active = index(options_str, '-O3') > 0 .or. index(options_str, '/O3') > 0
+  verbose_active = index(options_str, ' -v') > 0 .or. index(options_str, ' -v ') > 0 &
+                   .or. index(options_str, '/watch') > 0 .or. index(options_str, '-watch') > 0
   fast_active    = index(options_str, 'fast') > 0
-  strict_active  = index(options_str, '-std=f2018') > 0 .or. index(options_str, '-stand f18') > 0
+  strict_active  = index(options_str, '-std=f2018') > 0 .or. index(options_str, '-stand f18') > 0 &
+                   .or. index(options_str, '/stand:f18') > 0 .or. index(options_str, '-stand:f18') > 0
 
   ! Display active features
   print '(a)', 'Active features detected:'
@@ -87,6 +89,18 @@ contains
     logical :: found
 
     found = index(options, flag_name) > 0
+    if (found) then
+      print '(a,a,a,a,a)', '  ✓ ', feature_name, ': ', description, ' found'
+    else
+      print '(a,a,a,a,a)', '  ✗ ', feature_name, ': ', description, ' NOT found'
+    end if
+  end function
+
+  function check_flag_either(options, flag_a, flag_b, feature_name, description) result(found)
+    character(len=*), intent(in) :: options, flag_a, flag_b, feature_name, description
+    logical :: found
+
+    found = index(options, flag_a) > 0 .or. index(options, flag_b) > 0
     if (found) then
       print '(a,a,a,a,a)', '  ✓ ', feature_name, ': ', description, ' found'
     else
@@ -157,22 +171,25 @@ contains
     print '(a)', 'Compiler-specific flag checks (ifort):'
 
     if (debug_on) then
-      if (.not. check_flag(options, '-warn all', 'Debug', '-warn all')) failed_count = failed_count + 1
-      if (.not. check_flag(options, '-check bounds', 'Debug', '-check bounds')) failed_count = failed_count + 1
-      if (.not. check_flag(options, '-traceback', 'Debug', '-traceback')) failed_count = failed_count + 1
+      if (.not. check_flag_either(options, '-warn all', 'warn:all', 'Debug', '-warn all')) failed_count = failed_count + 1
+      if (.not. check_flag_either(options, '-check bounds', 'check:bounds', 'Debug', '-check bounds')) &
+        failed_count = failed_count + 1
+      if (.not. check_flag(options, 'traceback', 'Debug', '-traceback')) failed_count = failed_count + 1
     end if
 
     if (release_on) then
-      if (.not. check_flag(options, '-unroll', 'Release', '-unroll')) failed_count = failed_count + 1
+      if (.not. check_flag_either(options, '-unroll', 'Qunroll', 'Release', '-unroll')) failed_count = failed_count + 1
     end if
 
     if (fast_on) then
-      if (.not. check_flag(options, '-fp-model', 'Fast', 'fast')) failed_count = failed_count + 1
+      if (.not. check_flag_either(options, '-fp-model', 'fp:fast', 'Fast', 'fast')) failed_count = failed_count + 1
     end if
 
     if (strict_on) then
-      if (.not. check_flag(options, '-stand f18', 'Strict', '-stand f18')) failed_count = failed_count + 1
-      if (.not. check_flag(options, '-warn errors', 'Strict', '-warn errors')) failed_count = failed_count + 1
+      if (.not. check_flag_either(options, '-stand f18', 'stand:f18', 'Strict', '-stand f18')) &
+        failed_count = failed_count + 1
+      if (.not. check_flag_either(options, '-warn errors', 'warn:errors', 'Strict', '-warn errors')) &
+        failed_count = failed_count + 1
     end if
   end function
 
@@ -185,22 +202,25 @@ contains
     print '(a)', 'Compiler-specific flag checks (ifx):'
 
     if (debug_on) then
-      if (.not. check_flag(options, '-warn all', 'Debug', '-warn all')) failed_count = failed_count + 1
-      if (.not. check_flag(options, '-check bounds', 'Debug', '-check bounds')) failed_count = failed_count + 1
-      if (.not. check_flag(options, '-traceback', 'Debug', '-traceback')) failed_count = failed_count + 1
+      if (.not. check_flag_either(options, '-warn all', 'warn:all', 'Debug', '-warn all')) failed_count = failed_count + 1
+      if (.not. check_flag_either(options, '-check bounds', 'check:bounds', 'Debug', '-check bounds')) &
+        failed_count = failed_count + 1
+      if (.not. check_flag(options, 'traceback', 'Debug', '-traceback')) failed_count = failed_count + 1
     end if
 
     if (release_on) then
-      if (.not. check_flag(options, '-unroll', 'Release', '-unroll')) failed_count = failed_count + 1
+      if (.not. check_flag_either(options, '-unroll', 'Qunroll', 'Release', '-unroll')) failed_count = failed_count + 1
     end if
 
     if (fast_on) then
-      if (.not. check_flag(options, '-fp-model', 'Fast', 'fast')) failed_count = failed_count + 1
+      if (.not. check_flag_either(options, '-fp-model', 'fp:fast', 'Fast', 'fast')) failed_count = failed_count + 1
     end if
 
     if (strict_on) then
-      if (.not. check_flag(options, '-stand f18', 'Strict', '-stand f18')) failed_count = failed_count + 1
-      if (.not. check_flag(options, '-warn errors', 'Strict', '-warn errors')) failed_count = failed_count + 1
+      if (.not. check_flag_either(options, '-stand f18', 'stand:f18', 'Strict', '-stand f18')) &
+        failed_count = failed_count + 1
+      if (.not. check_flag_either(options, '-warn errors', 'warn:errors', 'Strict', '-warn errors')) &
+        failed_count = failed_count + 1
     end if
   end function
 

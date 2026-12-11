@@ -10,7 +10,12 @@ main = "main.f90"
 
 [features]
 # Base debug feature
-debug.flags = "-g"
+debug.linux.flags = "-g"
+debug.macos.flags = "-g"
+debug.windows.gfortran.flags = "-g"
+debug.windows.flang.flags = "-g"
+debug.windows.ifx.flags = "/Z7"
+debug.windows.ifort.flags = "/Z7"
 debug.preprocess.cpp.macros = "DEBUG"
 
 # Release feature  
