@@ -1370,7 +1370,8 @@ end function get_headerpad_flags
 !>
 !> Get the flag that preprocesses a Fortran source with an upper-case `.F90` or `.F` suffix,
 !> for compilers that do not do so on their own: NAG runs `fpp` by suffix only on `.ff90`,
-!> `.ff95` and `.ff` sources
+!> `.ff95` and `.ff` sources, and Intel on Windows ignores case in file extensions so it
+!> requires `/fpp` explicitly for `.F90`/`.F` sources.
 !>
 function get_preprocess_flag(self, source_file) result(flag)
     class(compiler_t), intent(in) :: self
@@ -1378,8 +1379,16 @@ function get_preprocess_flag(self, source_file) result(flag)
     character(len=:), allocatable :: flag
 
     flag = ""
-    if (self%id /= id_nag) return
-    if (str_ends_with(source_file, ".F90") .or. str_ends_with(source_file, ".F")) flag = flag_nag_fpp
+    if (.not. (str_ends_with(source_file, ".F90") .or. str_ends_with(source_file, ".F") &
+        .or. str_ends_with(source_file, ".F95") .or. str_ends_with(source_file, ".F03") &
+        .or. str_ends_with(source_file, ".F08"))) return
+
+    select case (self%id)
+    case (id_nag)
+        flag = flag_nag_fpp
+    case (id_intel_classic_windows, id_intel_llvm_windows)
+        flag = " /fpp"
+    end select
 end function get_preprocess_flag
 
 !> Create new compiler instance
