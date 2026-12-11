@@ -1295,11 +1295,12 @@ subroutine resolve_target_linking(targets, model, library, error)
                             end associate
                         end do find_self
                         
-                        ! Add dependencies' shared libraries (including self if there is a library)
+                        ! Add dependencies' libraries (including self if there is a library)
                         target%link_flags = model%get_package_libraries_link(target%package_name, &
                                                                             target%link_flags, &
                                                                             error=error, &
-                                                                            exclude_self=.not.has_self_lib)   
+                                                                            exclude_self=.not.has_self_lib, &
+                                                                            static=static)   
                                                                             
                     end if
                     

@@ -24,6 +24,7 @@ extern char **environ;
 #define _WIN32_WINNT 0x0600
 #endif
 #include <windows.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #endif
@@ -497,5 +498,242 @@ void c_unlock_file(intptr_t fd)
     CloseHandle((HANDLE)fd);
 #else
     close((int)fd);
+#endif
+}
+
+#ifdef _WIN32
+typedef struct {
+    char *name;
+    int is_func;
+} coff_export_t;
+
+static int coff_skip_symbol(const char *s)
+{
+    if (s == NULL || s[0] == '\0') return 1;
+    if (s[0] == '.' || s[0] == '@' || s[0] == '$') return 1;
+    if (strncmp(s, "__imp_", 6) == 0) return 1;
+    if (strncmp(s, "__real@", 7) == 0) return 1;
+    if (strncmp(s, "__xmm@", 6) == 0) return 1;
+    if (strncmp(s, "__ymm@", 6) == 0) return 1;
+    if (strncmp(s, "__zmm@", 6) == 0) return 1;
+    if (strncmp(s, "__local_stdio_", 14) == 0) return 1;
+    if (strncmp(s, "__security_", 11) == 0) return 1;
+    if (strncmp(s, "__GSHandler", 11) == 0) return 1;
+    if (strncmp(s, "__acrt_", 7) == 0) return 1;
+    if (strncmp(s, "__vcrt_", 7) == 0) return 1;
+    if (strncmp(s, "??_", 3) == 0) return 1;
+    if (strncmp(s, "?_", 2) == 0) return 1;
+    if (strncmp(s, "_CRT_", 5) == 0) return 1;
+    if (strcmp(s, "_fltused") == 0) return 1;
+    if (strcmp(s, "DllMain") == 0 || strcmp(s, "_DllMainCRTStartup") == 0) return 1;
+    return 0;
+}
+
+static int coff_add_export(coff_export_t **list, size_t *count, size_t *cap,
+                           const char *name, int is_func)
+{
+    size_t i;
+    char *dup;
+    size_t len;
+
+    if (coff_skip_symbol(name)) return 0;
+    for (i = 0; i < *count; ++i) {
+        if (strcmp((*list)[i].name, name) == 0) {
+            if (is_func) (*list)[i].is_func = 1;
+            return 0;
+        }
+    }
+    if (*count == *cap) {
+        size_t ncap = (*cap == 0) ? 64 : (*cap * 2);
+        coff_export_t *nlist = (coff_export_t *)realloc(*list, ncap * sizeof(coff_export_t));
+        if (nlist == NULL) return -1;
+        *list = nlist;
+        *cap = ncap;
+    }
+    len = strlen(name);
+    dup = (char *)malloc(len + 1);
+    if (dup == NULL) return -1;
+    memcpy(dup, name, len + 1);
+    (*list)[*count].name = dup;
+    (*list)[*count].is_func = is_func;
+    (*count)++;
+    return 0;
+}
+
+static int coff_scan_object(const char *obj_path, coff_export_t **list, size_t *count, size_t *cap)
+{
+    FILE *fp;
+    long flen;
+    size_t fsize;
+    unsigned char *buf;
+    int is_bigobj = 0;
+    size_t sec_off = 0, num_secs = 0;
+    size_t sym_off = 0, num_syms = 0, sym_size = 0;
+    size_t strtab_off = 0, strtab_size = 0;
+    size_t i;
+
+    fp = fopen(obj_path, "rb");
+    if (fp == NULL) return 0;
+    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return 0; }
+    flen = ftell(fp);
+    if (flen <= 0 || fseek(fp, 0, SEEK_SET) != 0) { fclose(fp); return 0; }
+    fsize = (size_t)flen;
+    buf = (unsigned char *)malloc(fsize);
+    if (buf == NULL) { fclose(fp); return -1; }
+    if (fread(buf, 1, fsize, fp) != fsize) { free(buf); fclose(fp); return 0; }
+    fclose(fp);
+
+    if (fsize >= sizeof(ANON_OBJECT_HEADER_BIGOBJ)) {
+        ANON_OBJECT_HEADER_BIGOBJ big;
+        memcpy(&big, buf, sizeof(big));
+        if (big.Sig1 == 0 && big.Sig2 == 0xFFFF && big.Version >= 2) {
+            is_bigobj = 1;
+            sec_off = sizeof(ANON_OBJECT_HEADER_BIGOBJ);
+            num_secs = (size_t)big.NumberOfSections;
+            sym_off = (size_t)big.PointerToSymbolTable;
+            num_syms = (size_t)big.NumberOfSymbols;
+            sym_size = sizeof(IMAGE_SYMBOL_EX);
+        }
+    }
+    if (!is_bigobj && fsize >= sizeof(IMAGE_FILE_HEADER)) {
+        IMAGE_FILE_HEADER hdr;
+        memcpy(&hdr, buf, sizeof(hdr));
+        if (hdr.Machine != 0) {
+            sec_off = sizeof(IMAGE_FILE_HEADER) + (size_t)hdr.SizeOfOptionalHeader;
+            num_secs = (size_t)hdr.NumberOfSections;
+            sym_off = (size_t)hdr.PointerToSymbolTable;
+            num_syms = (size_t)hdr.NumberOfSymbols;
+            sym_size = sizeof(IMAGE_SYMBOL);
+        }
+    }
+
+    if (sym_off == 0 || num_syms == 0 || sym_size == 0 ||
+        sym_off > fsize || num_syms > (fsize - sym_off) / sym_size ||
+        sec_off > fsize || num_secs > (fsize - sec_off) / sizeof(IMAGE_SECTION_HEADER)) {
+        free(buf);
+        return 0;
+    }
+
+    strtab_off = sym_off + num_syms * sym_size;
+    if (strtab_off + 4 <= fsize) {
+        DWORD st_sz = 0;
+        memcpy(&st_sz, buf + strtab_off, 4);
+        strtab_size = (size_t)st_sz;
+        if (strtab_off + strtab_size > fsize) strtab_size = fsize - strtab_off;
+    }
+
+    for (i = 0; i < num_syms; ++i) {
+        int32_t sec_num = 0;
+        uint16_t sym_type = 0;
+        uint8_t storage = 0;
+        uint8_t naux = 0;
+        uint32_t name_short = 0, name_long = 0;
+        char short_buf[9];
+        const char *sym_name = NULL;
+
+        if (is_bigobj) {
+            IMAGE_SYMBOL_EX s;
+            memcpy(&s, buf + sym_off + i * sym_size, sizeof(s));
+            sec_num = (int32_t)s.SectionNumber;
+            sym_type = (uint16_t)s.Type;
+            storage = (uint8_t)s.StorageClass;
+            naux = (uint8_t)s.NumberOfAuxSymbols;
+            name_short = (uint32_t)s.N.Name.Short;
+            name_long = (uint32_t)s.N.Name.Long;
+            memcpy(short_buf, s.N.ShortName, 8);
+        } else {
+            IMAGE_SYMBOL s;
+            memcpy(&s, buf + sym_off + i * sym_size, sizeof(s));
+            sec_num = (int32_t)(int16_t)s.SectionNumber;
+            sym_type = (uint16_t)s.Type;
+            storage = (uint8_t)s.StorageClass;
+            naux = (uint8_t)s.NumberOfAuxSymbols;
+            name_short = (uint32_t)s.N.Name.Short;
+            name_long = (uint32_t)s.N.Name.Long;
+            memcpy(short_buf, s.N.ShortName, 8);
+        }
+        short_buf[8] = '\0';
+
+        if (storage == IMAGE_SYM_CLASS_EXTERNAL && sec_num > 0 && (size_t)sec_num <= num_secs) {
+            IMAGE_SECTION_HEADER sh;
+            DWORD skip_mask = IMAGE_SCN_LNK_INFO | IMAGE_SCN_LNK_REMOVE | IMAGE_SCN_MEM_DISCARDABLE;
+            memcpy(&sh, buf + sec_off + (size_t)(sec_num - 1) * sizeof(sh), sizeof(sh));
+            if ((sh.Characteristics & skip_mask) == 0) {
+                int is_func = ((sym_type >> 4) == 2) ||
+                              ((sh.Characteristics & (IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_EXECUTE)) != 0);
+                if (name_short != 0) {
+                    sym_name = short_buf;
+                } else if (name_long >= 4 && name_long < strtab_size) {
+                    size_t avail = strtab_size - (size_t)name_long;
+                    const char *cand = (const char *)(buf + strtab_off + (size_t)name_long);
+                    if (memchr(cand, '\0', avail) != NULL) sym_name = cand;
+                }
+                if (sym_name != NULL) {
+                    if (coff_add_export(list, count, cap, sym_name, is_func) != 0) {
+                        free(buf);
+                        return -1;
+                    }
+                }
+            }
+        }
+        i += (size_t)naux;
+    }
+
+    free(buf);
+    return 0;
+}
+#endif
+
+/* Scan Windows COFF object files and write a module-definition (.def) file
+   exporting all defined external symbols. Returns the number of exported
+   symbols, or -1 on error. */
+int c_write_coff_def(const char *def_path, const char *joined_objs, int nobj)
+{
+#ifdef _WIN32
+    const char *p = joined_objs;
+    coff_export_t *list = NULL;
+    size_t count = 0, cap = 0, j;
+    int i;
+    FILE *fp;
+
+    if (def_path == NULL || joined_objs == NULL || nobj <= 0) return 0;
+
+    for (i = 0; i < nobj; ++i) {
+        if (coff_scan_object(p, &list, &count, &cap) != 0) {
+            for (j = 0; j < count; ++j) free(list[j].name);
+            free(list);
+            return -1;
+        }
+        p += strlen(p) + 1;
+    }
+
+    if (count == 0) {
+        free(list);
+        return 0;
+    }
+
+    fp = fopen(def_path, "w");
+    if (fp == NULL) {
+        for (j = 0; j < count; ++j) free(list[j].name);
+        free(list);
+        return -1;
+    }
+    fprintf(fp, "EXPORTS\n");
+    for (j = 0; j < count; ++j) {
+        if (list[j].is_func) {
+            fprintf(fp, "    %s\n", list[j].name);
+        } else {
+            fprintf(fp, "    %s DATA\n", list[j].name);
+        }
+        free(list[j].name);
+    }
+    fclose(fp);
+    free(list);
+    return (int)count;
+#else
+    (void)def_path;
+    (void)joined_objs;
+    (void)nobj;
+    return 0;
 #endif
 }

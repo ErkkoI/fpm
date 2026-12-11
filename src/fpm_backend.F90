@@ -27,10 +27,11 @@ module fpm_backend
 
 use,intrinsic :: iso_fortran_env, only : stdin=>input_unit, stdout=>output_unit, stderr=>error_unit
 use fpm_error, only : fpm_stop, error_t
-use fpm_environment, only: has_openmp, is_bootstrap, build_threads
-use fpm_filesystem, only: basename, dirname, join_path, exists, mkdir, run, getline
+use fpm_environment, only: has_openmp, is_bootstrap, build_threads, get_os_type, OS_WINDOWS
+use fpm_filesystem, only: basename, dirname, join_path, exists, mkdir, run, getline, write_coff_def
 use fpm_model, only: fpm_model_t
-use fpm_compiler, only: drop_compile_options
+use fpm_compiler, only: drop_compile_options, id_intel_classic_windows, id_intel_llvm_windows
+use shlex_module, only: quote => ms_quote
 use fpm_strings, only: string_t, operator(.in.)
 use fpm_targets, only: build_target_t, build_target_ptr, FPM_TARGET_OBJECT, &
                        FPM_TARGET_C_OBJECT, FPM_TARGET_ARCHIVE, FPM_TARGET_EXECUTABLE, &
@@ -340,8 +341,8 @@ subroutine build_target(model,target,verbose,dry_run,table,stat)
     type(compile_command_table_t), intent(inout) :: table
     integer, intent(out) :: stat
 
-    integer :: fh
-    character(len=:), allocatable :: link_flags
+    integer :: fh, nexports
+    character(len=:), allocatable :: link_flags, def_path
 
     ! Check and create the output directory under one lock, so two threads never
     ! both create it: on Windows, mkdir fails if the directory already exists
@@ -378,7 +379,24 @@ subroutine build_target(model,target,verbose,dry_run,table,stat)
             
     case (FPM_TARGET_SHARED)
 
-        call model%compiler%link_shared(target%output_file, target%link_flags, &
+        link_flags = target%link_flags
+        if (.not.dry_run .and. get_os_type() == OS_WINDOWS .and. &
+            any(model%compiler%id == [id_intel_classic_windows, id_intel_llvm_windows]) .and. &
+            allocated(target%link_objects)) then
+            if (size(target%link_objects) > 0) then
+                !$omp critical (fpm_string_result)
+                def_path = join_path(target%output_dir, target%package_name // ".def")
+                !$omp end critical (fpm_string_result)
+                nexports = write_coff_def(def_path, target%link_objects)
+                if (nexports > 0) then
+                    !$omp critical (fpm_string_result)
+                    link_flags = link_flags // " /Qoption,link,/DEF:" // quote(def_path, for_cmd=.true.)
+                    !$omp end critical (fpm_string_result)
+                end if
+            end if
+        end if
+
+        call model%compiler%link_shared(target%output_file, link_flags, &
             & target%output_log_file, stat, dry_run)
 
     end select

@@ -36,7 +36,7 @@
 !>
 module fpm_model
 use iso_fortran_env, only: int64
-use fpm_compiler, only: compiler_t, archiver_t, debug
+use fpm_compiler, only: compiler_t, archiver_t, debug, id_intel_classic_windows, id_intel_llvm_windows
 use fpm_dependency, only: dependency_tree_t
 use fpm_versioning, only: version_t, new_version
 use fpm_strings, only: string_t, str, len_trim, upper, operator(==)
@@ -46,7 +46,7 @@ use fpm_toml, only: serializable_t, set_value, set_list, get_value, &
 use fpm_error, only: error_t, fatal_error
 use fpm_environment, only: OS_WINDOWS,OS_MACOS, get_os_type, OS_UNKNOWN, OS_LINUX, OS_CYGWIN, &
                               OS_SOLARIS, OS_FREEBSD, OS_OPENBSD, OS_ALL, validate_os_name, OS_NAME, &
-                              match_os_type
+                              match_os_type, library_filename
 use fpm_manifest_preprocess, only: preprocess_config_t
 use fpm_manifest_fortran, only: fortran_config_t
 use fpm_manifest_platform, only: platform_config_t
@@ -1117,7 +1117,7 @@ function target_platform(self) result(target)
     
 end function target_platform
 
-function get_package_libraries_link(model, package_name, prefix, exclude_self, dep_IDs, error) result(r)
+function get_package_libraries_link(model, package_name, prefix, exclude_self, dep_IDs, error, static) result(r)
     class(fpm_model_t), intent(in) :: model
     character(*), intent(in) :: package_name
     type(error_t), allocatable, intent(out) :: error
@@ -1126,10 +1126,12 @@ function get_package_libraries_link(model, package_name, prefix, exclude_self, d
     logical, optional, intent(in) :: exclude_self
     !> Optionally export the list of dependency IDs
     integer, allocatable, optional, intent(out) :: dep_IDs(:)
+    !> Whether linking against static (.a) package archives rather than shared libraries
+    logical, optional, intent(in) :: static
     character(len=:), allocatable :: r
     
     integer :: id,ndep,i
-    logical :: no_root
+    logical :: no_root, is_static
     integer, allocatable :: sorted_package_IDs(:)
     logical, allocatable :: has_lib(:)
     type(string_t), allocatable :: package_deps(:)
@@ -1175,8 +1177,18 @@ function get_package_libraries_link(model, package_name, prefix, exclude_self, d
     do i=1,ndep
         package_deps(i) = string_t(model%deps%dep(sorted_package_IDs(i))%name)
     end do
-    
-    r = model%compiler%enumerate_libraries(prefix, package_deps)
+
+    is_static = .false.
+    if (present(static)) is_static = static
+    if (is_static .and. any(model%compiler%id == [id_intel_classic_windows, id_intel_llvm_windows])) then
+        ! Static package archives are named lib<pkg>.a, whereas enumerate_libraries appends .lib
+        r = trim(prefix)
+        do i = 1, ndep
+            r = r // " " // library_filename(package_deps(i)%s, .false., .false., get_os_type())
+        end do
+    else
+        r = model%compiler%enumerate_libraries(prefix, package_deps)
+    end if
     
     ! If requested, export the list of dependency IDs
     if (present(dep_IDs)) call move_alloc(from=sorted_package_IDs,to=dep_IDs)

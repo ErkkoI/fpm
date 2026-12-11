@@ -18,7 +18,7 @@ module fpm_filesystem
             mkdir, exists, get_temp_filename, windows_path, unix_path, getline, delete_file, fileopen, fileclose, &
             filewrite, warnwrite, parent_dir, is_hidden_file, read_lines, read_lines_expanded, which, run, &
             run_argv, os_delete_dir, is_absolute_path, get_home, execute_and_read_output, get_dos_path, &
-            command_program, command_not_found, getfile
+            command_program, command_not_found, getfile, write_coff_def
 
 #ifndef FPM_BOOTSTRAP
     interface
@@ -64,6 +64,13 @@ module fpm_filesystem
             character(kind=c_char), intent(in) :: path(*)
             integer(kind=c_int) :: r
         end function c_mkdir_p
+
+        function c_write_coff_def(def_path, joined_objs, nobj) result(r) bind(c, name="c_write_coff_def")
+            import c_char, c_int
+            character(kind=c_char), intent(in) :: def_path(*), joined_objs(*)
+            integer(kind=c_int), intent(in), value :: nobj
+            integer(kind=c_int) :: r
+        end function c_write_coff_def
     end interface
 #endif
 
@@ -1581,5 +1588,38 @@ end subroutine os_delete_dir
         if (last>1 .and. get_dos_path(last:last)=='/' .or. get_dos_path(last:last)=='\') get_dos_path = get_dos_path(1:last-1)
 
     end function get_dos_path
+
+    !> Write a Windows module-definition (.def) file exporting all defined external
+    !> symbols from the given COFF object files. Returns exported symbol count (or -1 on error).
+    function write_coff_def(def_path, objects) result(nexports)
+        character(len=*), intent(in) :: def_path
+        type(string_t), intent(in) :: objects(:)
+        integer :: nexports
+
+#ifndef FPM_BOOTSTRAP
+        character(len=:), allocatable :: joined
+        integer :: i, pos, total
+
+        nexports = 0
+        if (size(objects) == 0) return
+
+        total = 0
+        do i = 1, size(objects)
+            total = total + len(objects(i)%s) + 1
+        end do
+        allocate(character(len=total) :: joined)
+        pos = 1
+        do i = 1, size(objects)
+            if (len(objects(i)%s) > 0) joined(pos:pos+len(objects(i)%s)-1) = objects(i)%s
+            pos = pos + len(objects(i)%s)
+            joined(pos:pos) = c_null_char
+            pos = pos + 1
+        end do
+
+        nexports = int(c_write_coff_def(trim(def_path)//c_null_char, joined, int(size(objects), c_int)))
+#else
+        nexports = 0
+#endif
+    end function write_coff_def
 
 end module fpm_filesystem
