@@ -72,20 +72,20 @@ jobs:
         done
         ifx --version
         python --version
-        echo "=== probe ifx unknown link flag ==="
+        echo "=== probe ifx -Wl and /Qoption,link,/WX ==="
         WIN_TMP=$(cygpath -w "$RUNNER_TEMP")
         printf "print *, 'hi'; end\n" > "$RUNNER_TEMP/p.f90"
         (set +e; export MSYS_NO_PATHCONV=1
           ifx -c "$WIN_TMP\p.f90" /Qdiag-error:10006 /check:all /error-limit:1 /Od /Z7 /assume:byterecl /warn:all -o "$WIN_TMP\p.o"
           echo "ifx compile exit=$?"
-          ifx /Qdiag-error:10006 /check:all /error-limit:1 /Od /Z7 /assume:byterecl -some-really-invalid-link-flag /warn:all "$WIN_TMP\p.o" -o "$WIN_TMP\p.exe"
-          echo "ifx link (warn last) exit=$?"
-          ifx /check:all /error-limit:1 /Od /Z7 /assume:byterecl /warn:all /Qdiag-error:10006 -some-really-invalid-link-flag "$WIN_TMP\p.o" -o "$WIN_TMP\p.exe"
-          echo "ifx link (Qdiag last) exit=$?"
-          ifx -c "$WIN_TMP\p.f90" /Qdiag-error:10006 /check:all /error-limit:1 /Od /Z7 /assume:byterecl -certainly-not-a-build/flag /warn:all -o "$WIN_TMP\p2.o"
-          echo "ifx compile invalid exit=$?"
+          ifx /Qdiag-error:10006 /check:all /error-limit:1 /Od /Z7 /assume:byterecl /Qoption,link,/WX /warn:all "$WIN_TMP\p.o" -o "$WIN_TMP\p.exe"
+          echo "ifx link valid+WX exit=$?"
+          ifx /Qdiag-error:10006 /check:all /error-limit:1 /Od /Z7 /assume:byterecl -Wl,--nonexistent-linker-option /warn:all "$WIN_TMP\p.o" -o "$WIN_TMP\p.exe"
+          echo "ifx link -Wl no-WX exit=$?"
+          ifx /Qdiag-error:10006 /check:all /error-limit:1 /Od /Z7 /assume:byterecl -Wl,--nonexistent-linker-option /Qoption,link,/WX /warn:all "$WIN_TMP\p.o" -o "$WIN_TMP\p.exe"
+          echo "ifx link -Wl +WX exit=$?"
         )
-        rm -f "$RUNNER_TEMP"/p.* "$RUNNER_TEMP"/p2.*
+        rm -f "$RUNNER_TEMP"/p.*
 
     # Phase 1: Bootstrap fpm with existing version
     - name: Install fpm

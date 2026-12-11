@@ -2256,7 +2256,7 @@ logical function check_fortran_source_runs(self, input, compile_flags, link_flag
         ldflags = ldflags//" "//flag_intel_warn
     elseif (self%id == id_intel_llvm_windows) then
         flags = flags//" "//flag_intel_warn_win
-        ldflags = ldflags//" "//flag_intel_warn_win
+        ldflags = ldflags//" /Qoption,link,/WX "//flag_intel_warn_win
     end if
 
     !> Compile and link program
