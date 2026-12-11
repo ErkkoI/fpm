@@ -1,4 +1,7 @@
 #include <sys/stat.h>
+#ifndef S_ISDIR
+#define S_ISDIR(mode) (((mode) & _S_IFMT) == _S_IFDIR)
+#endif
 /*
  *  Decides whether a given file name is a directory.
  *  return 1 if file exists and is a directory

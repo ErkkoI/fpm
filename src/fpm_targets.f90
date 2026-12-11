@@ -33,7 +33,8 @@ use fpm_filesystem, only: dirname, join_path, canon_path
 use shlex_module, only: quote => ms_quote
 use fpm_strings, only: string_t, operator(.in.), string_cat, fnv_1a, resize, lower, str_ends_with, &
     add_strings
-use fpm_compiler, only: get_macros, is_cxx_gnu_based, append_clean_flags
+use fpm_compiler, only: get_macros, is_cxx_gnu_based, append_clean_flags, use_msvc_args, &
+    id_intel_classic_windows, id_intel_llvm_windows
 use fpm_sources, only: get_exe_name_with_suffix
 use fpm_manifest_library, only: library_config_t
 use fpm_manifest_preprocess, only: preprocess_config_t
@@ -465,17 +466,20 @@ subroutine build_target_list(targets,model,library)
                         end if
                     end if
 
-                    !> Add stdc++ as a linker flag. If not already there.
-                    if (.not. ("stdc++" .in. model%link_libraries)) then
-                        
-                        if (clang_cxx_backend_macos) then
-                            ! On macOS with non-GNU C++ compiler (e.g., Clang), use "c++"
-                            call add_strings(model%link_libraries, string_t("c++"))
-                        else
-                            ! For GNU C++ compiler or non-macOS systems, use "stdc++"
-                            call add_strings(model%link_libraries, string_t("stdc++"))
-                        end if
+                    !> Add C++ standard library as a linker flag when needed (MSVC/Windows Intel link it via object directives).
+                    if (.not. use_msvc_args(model%compiler%cxx) .and. &
+                        .not. (get_os_type() == OS_WINDOWS .and. model%compiler%is_intel())) then
+                        if (.not. ("stdc++" .in. model%link_libraries)) then
+                            
+                            if (clang_cxx_backend_macos) then
+                                ! On macOS with non-GNU C++ compiler (e.g., Clang), use "c++"
+                                call add_strings(model%link_libraries, string_t("c++"))
+                            else
+                                ! For GNU C++ compiler or non-macOS systems, use "stdc++"
+                                call add_strings(model%link_libraries, string_t("stdc++"))
+                            end if
 
+                        end if
                     end if
 
                 case (FPM_UNIT_PROGRAM)
@@ -1428,8 +1432,14 @@ subroutine add_library_link_dirs(model, targets, shared_lib_path)
 
     type(string_t), allocatable :: shared_lib_dirs(:)
 
-    call get_library_dirs(model, targets, shared_lib_dirs)    
-    shared_lib_path = " -L" // string_cat(shared_lib_dirs, " -L")
+    call get_library_dirs(model, targets, shared_lib_dirs)
+    if (size(shared_lib_dirs) == 0) then
+        shared_lib_path = ""
+    else if (any(model%compiler%id == [id_intel_classic_windows, id_intel_llvm_windows])) then
+        shared_lib_path = " /Qoption,link,/LIBPATH:" // string_cat(shared_lib_dirs, " /Qoption,link,/LIBPATH:")
+    else
+        shared_lib_path = " -L" // string_cat(shared_lib_dirs, " -L")
+    end if
 
 end subroutine add_library_link_dirs
 

@@ -55,7 +55,7 @@ public :: compiler_t, new_compiler, archiver_t, new_archiver, get_macros
 public :: append_clean_flags, append_clean_flags_array, drop_compile_options
 public :: debug
 public :: id_gcc,id_all
-public :: match_compiler_type, compiler_id_name, validate_compiler_name, is_cxx_gnu_based
+public :: match_compiler_type, compiler_id_name, validate_compiler_name, is_cxx_gnu_based, use_msvc_args
 public :: LANG_FORTRAN, LANG_C, LANG_CXX
 
 enum, bind(C)
@@ -859,14 +859,13 @@ subroutine get_main_flags(self, language, flags)
 
     case("c")
 
-        ! If the main program is on a C/C++ source, the Intel Fortran compiler requires option
-        ! -nofor-main to avoid "duplicate main" errors.
+        ! If the main program is on a C/C++ source, the Intel Fortran compiler on Unix/macOS
+        ! requires option -nofor-main to avoid "duplicate main" errors. Windows ifx/ifort does
+        ! not support /nofor-main and resolves a C/C++ main automatically.
         ! https://stackoverflow.com/questions/36221612/p3dfft-compilation-ifort-compiler-error-multiple-definiton-of-main
         select case(self%id)
            case(id_intel_classic_nix, id_intel_classic_mac, id_intel_llvm_nix)
                flags = '-nofor-main'
-           case(id_intel_classic_windows,id_intel_llvm_windows)
-               flags = '/nofor-main'
            case (id_pgi,id_nvhpc,id_flang_classic)
                flags = '-Mnomain'
         end select
@@ -876,8 +875,6 @@ subroutine get_main_flags(self, language, flags)
         select case(self%id)
            case(id_intel_classic_nix, id_intel_classic_mac, id_intel_llvm_nix)
                flags = '-nofor-main'
-           case(id_intel_classic_windows,id_intel_llvm_windows)
-               flags = '/nofor-main'
            case (id_pgi,id_nvhpc,id_flang_classic)
                flags = '-Mnomain'
         end select
@@ -1312,12 +1309,10 @@ function get_export_flags(self, target_dir, target_name) result(export_flags)
                        " -Wl,--output-def," // def_path
 
     case (id_intel_classic_windows, id_intel_llvm_windows)
-        ! Intel/MSVC-style
+        ! Intel/MSVC-style: forward /IMPLIB to link.exe (MSVC /DEF is an input file, not output)
         implib_path = quote(join_path(target_dir, target_name // ".lib") , for_cmd=.true.)
-        def_path    = quote(join_path(target_dir, target_name // ".def") , for_cmd=.true.)
 
-        export_flags = " /IMPLIB:" // implib_path // &
-                       " /DEF:" // def_path
+        export_flags = " /Qoption,link,/IMPLIB:" // implib_path
 
     case default
 
@@ -1634,30 +1629,13 @@ subroutine tool_command(prog, args, output, command, argv, tokenized, input)
         end if
     end if
 
-contains
-    logical function use_msvc_args(exe_path)
-        character(len=*), intent(in) :: exe_path
-        character(len=:), allocatable :: name
-
-        ! string result critical section, see run_argv
-        !$omp critical (fpm_string_result)
-        name = lower(basename(exe_path, suffix=.false.))
-        !$omp end critical (fpm_string_result)
-        select case (name)
-        case ("cl", "clang-cl", "icx-cl")
-            use_msvc_args = .true.
-        case ("icx")
-            use_msvc_args = (get_os_type() == OS_WINDOWS)
-        case default
-            use_msvc_args = .false.
-        end select
-    end function use_msvc_args
 end subroutine tool_command
 
-!> Return strict option flag so MSVC cl.exe rejects unknown options during flag probes
-function msvc_strict_flag(prog) result(flag)
+!> Extract the lowercase executable stem of the first token of a command string
+subroutine tool_exe_name(prog, name)
     character(len=*), intent(in) :: prog
-    character(len=:), allocatable :: flag, exe_path, name
+    character(len=:), allocatable, intent(out) :: name
+    character(len=:), allocatable :: exe_path
     type(string_t), allocatable :: parts(:)
     logical :: ok
 
@@ -1667,9 +1645,34 @@ function msvc_strict_flag(prog) result(flag)
     if (ok .and. allocated(parts)) then
         if (size(parts) > 0) exe_path = parts(1)%s
     end if
+    ! string result critical section, see run_argv
     !$omp critical (fpm_string_result)
     name = lower(basename(exe_path, suffix=.false.))
     !$omp end critical (fpm_string_result)
+end subroutine tool_exe_name
+
+!> Whether a compiler executable uses MSVC-style flags (/c, /Fo, /Fe)
+logical function use_msvc_args(prog)
+    character(len=*), intent(in) :: prog
+    character(len=:), allocatable :: name
+
+    call tool_exe_name(prog, name)
+    select case (name)
+    case ("cl", "clang-cl", "icx-cl")
+        use_msvc_args = .true.
+    case ("icx")
+        use_msvc_args = (get_os_type() == OS_WINDOWS)
+    case default
+        use_msvc_args = .false.
+    end select
+end function use_msvc_args
+
+!> Return strict option flag so MSVC cl.exe rejects unknown options during flag probes
+function msvc_strict_flag(prog) result(flag)
+    character(len=*), intent(in) :: prog
+    character(len=:), allocatable :: flag, name
+
+    call tool_exe_name(prog, name)
     if (name == "cl") then
         flag = " /options:strict"
     else

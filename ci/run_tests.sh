@@ -211,7 +211,7 @@ pushd program_with_cpp_guarded_module
 popd
 
 # link_executable links gomp, GCC's OpenMP runtime
-if [[ "$FPM_FC" != *flang* ]]; then
+if [[ "$FPM_FC" != *flang* && ! ( "$FPM_FC" == *ifx* && "$OS" == "Windows_NT" ) ]]; then
    pushd link_executable
    "$fpm" build
    "$fpm" run --target gomp_test
