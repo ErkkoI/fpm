@@ -67,10 +67,11 @@ jobs:
       shell: bash
       run: |
         env | grep -iE '^(FC|CC|CXX|FPM_|ONEAPI|SETVARS|LIB|INCLUDE)=' | sort || true
-        for tool in ifx icx icpx cl lib ar link; do
+        for tool in ifx icx icpx cl clang clang-cl python lib ar link; do
           echo "--- $tool: $(which $tool 2>&1 || true)"
         done
         ifx --version
+        python --version
 
     # Phase 1: Bootstrap fpm with existing version
     - name: Install fpm
@@ -84,13 +85,42 @@ jobs:
         mv "$(which fpm)" fpm-bootstrap.exe
         echo "BOOTSTRAP=$PWD/fpm-bootstrap" >> "$GITHUB_ENV"
 
+    # Work around fpm v0.14.0 passing Unix `-o` to MSVC cl.exe during Phase 1 bootstrap.
+    # Phase 2 runs our newly built fpm-debug.exe directly against real `cl` without this shim.
+    - name: Create bootstrap cl wrapper
+      shell: bash
+      run: |
+        cat <<'EOF' > "$RUNNER_TEMP/cl-bootstrap.py"
+        import subprocess
+        import sys
+
+        raw = sys.argv[1:]
+        compile_only = any(a in ("-c", "/c") for a in raw)
+        args = []
+        it = iter(raw)
+        for a in it:
+            if a == "-o":
+                out = next(it)
+                args.append(("/Fo" if compile_only else "/Fe") + out)
+            else:
+                args.append(a)
+        sys.exit(subprocess.call(["cl"] + args))
+        EOF
+        echo "BOOTSTRAP_CC=python $(cygpath -w "$RUNNER_TEMP/cl-bootstrap.py")" >> "$GITHUB_ENV"
+
     - name: Build Fortran fpm (bootstrap)
       shell: bash
+      env:
+        FPM_CC: ${{ env.BOOTSTRAP_CC }}
+        FPM_CXX: ${{ env.BOOTSTRAP_CC }}
       run: |
         "${{ env.BOOTSTRAP }}" build --verbose
 
     - name: Run Fortran fpm (bootstrap)
       shell: bash
+      env:
+        FPM_CC: ${{ env.BOOTSTRAP_CC }}
+        FPM_CXX: ${{ env.BOOTSTRAP_CC }}
       run: |
         "${{ env.BOOTSTRAP }}" run
         "${{ env.BOOTSTRAP }}" run -- --version
@@ -98,20 +128,31 @@ jobs:
 
     - name: Test Fortran fpm (bootstrap)
       shell: bash
+      env:
+        FPM_CC: ${{ env.BOOTSTRAP_CC }}
+        FPM_CXX: ${{ env.BOOTSTRAP_CC }}
       run: |
         "${{ env.BOOTSTRAP }}" test
 
     - name: Install Fortran fpm (bootstrap)
       shell: bash
+      env:
+        FPM_CC: ${{ env.BOOTSTRAP_CC }}
+        FPM_CXX: ${{ env.BOOTSTRAP_CC }}
       run: |
         "${{ env.BOOTSTRAP }}" install
 
     # Phase 2: Bootstrap fpm with itself
     - name: Replace bootstrapping version
       shell: bash
+      env:
+        FPM_CC: ${{ env.BOOTSTRAP_CC }}
+        FPM_CXX: ${{ env.BOOTSTRAP_CC }}
       run: |
         "${{ env.BOOTSTRAP }}" run --runner cp -- fpm-debug.exe
         rm -v "${{ env.BOOTSTRAP }}.exe"
+        # Clean Phase 1 object dirs so Phase 2 recompiles all C/Fortran sources using real `cl`.
+        rm -rf build/ifx_*
         echo "FPM=$PWD/fpm-debug" >> "$GITHUB_ENV"
 
     - name: Get version (normal)

@@ -1586,25 +1586,72 @@ subroutine tool_command(prog, args, output, command, argv, tokenized, input)
     logical, intent(out) :: tokenized
     !> Optional source file, passed with -c
     character(len=*), optional, intent(in) :: input
+    logical :: msvc_style
+    character(len=:), allocatable :: prog_exe
 
     command = prog
     tokenized = .true.
     call split_append(argv, prog, .false., tokenized)
+    prog_exe = prog
+    if (tokenized .and. allocated(argv)) then
+        if (size(argv) > 0) prog_exe = argv(1)%s
+    end if
+
+    msvc_style = use_msvc_args(prog_exe)
+
     if (present(input)) then
-        command = command // " -c " // input
+        if (msvc_style) then
+            command = command // " /c " // input
+        else
+            command = command // " -c " // input
+        end if
         if (tokenized) then
-            call add_strings(argv, string_t("-c"))
+            if (msvc_style) then
+                call add_strings(argv, string_t("/c"))
+            else
+                call add_strings(argv, string_t("-c"))
+            end if
             call add_strings(argv, string_t(input))
+        end if
+    else if (msvc_style) then
+        command = command // " /Fe" // output
+        if (tokenized) call add_strings(argv, string_t("/Fe" // output))
+    end if
+
+    command = command // " " // args
+    if (tokenized .and. len_trim(args) > 0) call split_append(argv, args, .true., tokenized)
+
+    if (msvc_style) then
+        if (present(input)) then
+            command = command // " /Fo" // output
+            if (tokenized) call add_strings(argv, string_t("/Fo" // output))
+        end if
+    else
+        command = command // " -o " // output
+        if (tokenized) then
+            call add_strings(argv, string_t("-o"))
+            call add_strings(argv, string_t(output))
         end if
     end if
 
-    command = command // " " // args // " -o " // output
-    if (tokenized .and. len_trim(args) > 0) call split_append(argv, args, .true., tokenized)
-    if (tokenized) then
-        call add_strings(argv, string_t("-o"))
-        call add_strings(argv, string_t(output))
-    end if
+contains
+    logical function use_msvc_args(exe_path)
+        character(len=*), intent(in) :: exe_path
+        character(len=:), allocatable :: name
 
+        ! string result critical section, see run_argv
+        !$omp critical (fpm_string_result)
+        name = lower(basename(exe_path, suffix=.false.))
+        !$omp end critical (fpm_string_result)
+        select case (name)
+        case ("cl", "clang-cl", "icx-cl")
+            use_msvc_args = .true.
+        case ("icx")
+            use_msvc_args = (get_os_type() == OS_WINDOWS)
+        case default
+            use_msvc_args = .false.
+        end select
+    end function use_msvc_args
 end subroutine tool_command
 
 !> Run a tool by argv spawn, which is safe from several OpenMP threads. When its
@@ -2165,6 +2212,7 @@ logical function check_fortran_source_runs(self, input, compile_flags, link_flag
     source = exe//'.f90'
     object = exe//'.o'
     logf   = exe//'.log'
+    if (get_os_type() == OS_WINDOWS) exe = exe//'.exe'
     open(newunit=unit, file=source, action='readwrite', iostat=stat)
     if (stat/=0) return
 
@@ -2221,7 +2269,9 @@ logical function check_c_source_runs(self, input, compile_flags, link_flags) res
     !> Optional build and link flags
     character(len=*), optional, intent(in) :: compile_flags, link_flags
     integer :: stat,unit
-    character(:), allocatable :: source,object,logf,exe,flags,ldflags
+    character(:), allocatable :: source,object,logf,exe,flags,ldflags,command
+    type(string_t), allocatable :: argv(:)
+    logical :: tokenized
 
     success = .false.
 
@@ -2230,6 +2280,7 @@ logical function check_c_source_runs(self, input, compile_flags, link_flags) res
     source = exe//'.c'
     object = exe//'.o'
     logf   = exe//'.log'
+    if (get_os_type() == OS_WINDOWS) exe = exe//'.exe'
 
     open(newunit=unit, file=source, action='readwrite', iostat=stat)
     if (stat/=0) return
@@ -2246,15 +2297,16 @@ logical function check_c_source_runs(self, input, compile_flags, link_flags) res
 
     !> Compile
     call self%compile_c(source,object,flags,logf,stat,dry_run=.false.)
-    if (stat/=0) return
 
     !> Link using C compiler for pure C programs
-    call run(self%cc//" "//ldflags//" "//object//" -o "//exe, &
-              echo=self%echo, verbose=self%verbose, redirect=logf, exitstat=stat)
-    if (stat/=0) return
+    if (stat==0) then
+        call tool_command(self%cc, ldflags//" "//object, exe, command, argv, tokenized)
+        call run_tool(command, argv, tokenized, self%echo, self%verbose, logf, stat)
+    end if
 
     !> Run
-    call run(exe//" > "//logf//" 2>&1",echo=.false.,exitstat=stat)
+    if (stat==0) &
+    call run(exe, echo=.false., exitstat=stat, verbose=.false., redirect=logf)
     success = (stat == 0)
 
     !> Delete temporary files
@@ -2278,7 +2330,9 @@ logical function check_cxx_source_runs(self, input, compile_flags, link_flags) r
     !> Optional build and link flags
     character(len=*), optional, intent(in) :: compile_flags, link_flags
     integer :: stat,unit
-    character(:), allocatable :: source,object,logf,exe,flags,ldflags
+    character(:), allocatable :: source,object,logf,exe,flags,ldflags,command
+    type(string_t), allocatable :: argv(:)
+    logical :: tokenized
 
     success = .false.
 
@@ -2287,6 +2341,7 @@ logical function check_cxx_source_runs(self, input, compile_flags, link_flags) r
     source = exe//'.cpp'
     object = exe//'.o'
     logf   = exe//'.log'
+    if (get_os_type() == OS_WINDOWS) exe = exe//'.exe'
 
     open(newunit=unit, file=source, action='readwrite', iostat=stat)
     if (stat/=0) return
@@ -2303,15 +2358,16 @@ logical function check_cxx_source_runs(self, input, compile_flags, link_flags) r
 
     !> Compile
     call self%compile_cpp(source,object,flags,logf,stat,dry_run=.false.)
-    if (stat/=0) return
 
     !> Link using C++ compiler for pure C++ programs
-    call run(self%cxx//" "//ldflags//" "//object//" -o "//exe, &
-              echo=self%echo, verbose=self%verbose, redirect=logf, exitstat=stat)
-    if (stat/=0) return
+    if (stat==0) then
+        call tool_command(self%cxx, ldflags//" "//object, exe, command, argv, tokenized)
+        call run_tool(command, argv, tokenized, self%echo, self%verbose, logf, stat)
+    end if
 
     !> Run
-    call run(exe//" > "//logf//" 2>&1",echo=.false.,exitstat=stat)
+    if (stat==0) &
+    call run(exe, echo=.false., exitstat=stat, verbose=.false., redirect=logf)
     success = (stat == 0)
 
     !> Delete temporary files
